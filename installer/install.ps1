@@ -35,17 +35,50 @@ if(!$has){
 $wsh=New-Object -ComObject WScript.Shell
 $desktop=[Environment]::GetFolderPath('Desktop')
 if($desktop -and !(Test-Path $desktop)){New-Item -ItemType Directory -Force -Path $desktop | Out-Null}
-foreach($lnk in @($desktop,(Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))){
+$startMenu=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+
+# 检测桌面版（MSIX 包 OpenAI.Codex_*!App）是否已安装，与 codex app 自身的判断逻辑一致
+$msix=$false
+try{
+  $hit=Get-StartApps | Where-Object { $_.AppID -like 'OpenAI.Codex_*!App' } | Select-Object -First 1
+  if($hit){$msix=$true}
+}catch{$msix=$false}
+
+foreach($lnk in @($desktop,$startMenu)){
   try{
-    $sc=$wsh.CreateShortcut((Join-Path $lnk 'Codex App.lnk'))
+    # 1) CLI/TUI 入口：直接跑 codex.exe，不依赖任何商店组件
+    $sc=$wsh.CreateShortcut((Join-Path $lnk 'Codex CLI.lnk'))
     $sc.TargetPath=$dst
-    $sc.Arguments='app'
     $sc.WorkingDirectory=$dir
     $sc.IconLocation="$dst,0"
-    $sc.Description='Codex 桌面应用'
+    $sc.Description='Codex CLI（终端 TUI）'
     $sc.Save()
+    # 2) 桌面版入口：仅在 MSIX 桌面版确实存在时才创建，否则是死链接
+    if($msix){
+      $sc2=$wsh.CreateShortcut((Join-Path $lnk 'Codex 桌面版.lnk'))
+      $sc2.TargetPath=$dst
+      $sc2.Arguments='app'
+      $sc2.WorkingDirectory=$dir
+      $sc2.IconLocation="$dst,0"
+      $sc2.Description='Codex 桌面版'
+      $sc2.Save()
+    }
     Write-Host "已创建快捷方式: $lnk"
   }catch{Write-Host "跳过快捷方式: $lnk"}
 }
-Write-Host "`n安装完成。重新打开终端后运行: codex app"
-Write-Host "也可以直接双击桌面上的 Codex App 快捷方式。"
+
+Write-Host ""
+Write-Host "安装完成：$dst"
+Write-Host "新开一个终端窗口后可用命令："
+Write-Host "  codex            启动终端 TUI"
+Write-Host "  codex app        打开桌面版工作区（需已安装 MSIX 桌面版）"
+Write-Host "  codex --version  查看版本"
+if($msix){
+  Write-Host ""
+  Write-Host "检测到已安装 Codex 桌面版，已创建「Codex 桌面版」快捷方式。"
+}else{
+  Write-Host ""
+  Write-Host "未检测到 Codex 桌面版（MSIX）。本安装包只提供 CLI/TUI，不含图形界面。"
+  Write-Host "如需图形桌面版：https://apps.microsoft.com/detail/9plm9xgg6vks"
+  Write-Host "（这是 OpenAI 官方唯一分发渠道，命令行安装：winget install --id 9PLM9XGG6VKS -s msstore）"
+}

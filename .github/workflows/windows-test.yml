@@ -85,12 +85,30 @@ jobs:
           $userPath = [Environment]::GetEnvironmentVariable('Path','User')
           if ($userPath -notlike "*$env:LOCALAPPDATA\Programs\Codex*") { throw "User PATH missing install dir. PATH=$userPath" }
           "User PATH OK"
-          $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Codex App.lnk'
-          if (!(Test-Path $shortcut)) { throw "Desktop shortcut missing: $shortcut" }
-          "Desktop shortcut OK"
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          $cli = Join-Path $desktop 'Codex CLI.lnk'
+          if (!(Test-Path $cli)) { throw "Desktop CLI shortcut missing: $cli" }
+          $wsh = New-Object -ComObject WScript.Shell
+          $sc = $wsh.CreateShortcut($cli)
+          "Codex CLI shortcut target: $($sc.TargetPath)"
+          "Codex CLI shortcut args  : '$($sc.Arguments)'"
+          if ($sc.TargetPath -ne $dst) { throw "CLI shortcut target mismatch: $($sc.TargetPath)" }
+          if ($sc.Arguments -ne '') { throw "CLI shortcut should have no arguments, got: $($sc.Arguments)" }
+          "Codex CLI shortcut OK"
+
+          $stale = Join-Path $desktop 'Codex App.lnk'
+          if (Test-Path $stale) { throw "Stale misleading shortcut still created: $stale" }
+          "No misleading 'Codex App' shortcut OK"
+
+          $msix = Get-StartApps | Where-Object { $_.AppID -like 'OpenAI.Codex_*!App' } | Select-Object -First 1
+          if ($msix) { "MSIX desktop app present: $($msix.AppID)" } else { "MSIX desktop app absent (expected on runner)" }
+
           $version = & $dst --version 2>&1 | Out-String
           "codex --version: $version"
           if ($version -notmatch '0\.175\.0') { throw "Unexpected codex version output: $version" }
+
+          $help = & $dst --help 2>&1 | Out-String
+          "codex has 'app' subcommand: $([bool]($help -match '\bapp\b'))"
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
