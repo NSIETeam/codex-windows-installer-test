@@ -67,9 +67,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $p = Start-Process -FilePath (Resolve-Path .\Codex-Windows-x64-Setup.exe) -ArgumentList '/S' -Wait -PassThru
-          "Installer exit code: $($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { throw "Installer failed with exit code $($p.ExitCode)" }
+          & .\Codex-Windows-x64-Setup.exe /S 2>&1 | ForEach-Object { "$_" }
+          $rc = $LASTEXITCODE
+          "Installer exit code: $rc"
+          if ($rc -ne 0) { throw "Installer failed with exit code $rc" }
 
       - name: Verify installed state
         shell: pwsh
