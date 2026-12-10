@@ -1,0 +1,102 @@
+name: windows-installer-test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Download and verify Codex
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-pc-windows-msvc.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile codex.exe
+          $want = '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403'
+          $got = (Get-FileHash codex.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($got -ne $want) { throw "Codex SHA-256 mismatch: $got" }
+          "Codex SHA-256 OK: $got"
+
+      - name: Build payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force payload | Out-Null
+          Copy-Item codex.exe payload\codex.exe
+          Copy-Item installer\install.ps1 payload\install.ps1
+          Copy-Item installer\install.cmd payload\install.cmd
+          Copy-Item installer\README.txt payload\README.txt
+          Compress-Archive -Path payload\* -DestinationPath payload.zip -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path payload.zip))
+          try {
+            $names = $zip.Entries | ForEach-Object { $_.FullName }
+            foreach ($n in @('codex.exe','install.cmd','install.ps1','README.txt')) {
+              if ($names -notcontains $n) { throw "payload.zip missing $n" }
+            }
+            "payload.zip entries: $($names -join ', ')"
+          } finally { $zip.Dispose() }
+
+      - name: Build single-file installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go build -trimpath -buildvcs=false -ldflags="-s -w" -o Codex-Windows-x64-Setup.exe .
+          if (!(Test-Path Codex-Windows-x64-Setup.exe)) { throw "build output missing" }
+          $h = (Get-FileHash Codex-Windows-x64-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "Installer SHA-256: $h"
+          $h | Set-Content -Encoding ascii SHA256.txt
+          Get-Item Codex-Windows-x64-Setup.exe | Select-Object Name, Length
+
+      - name: Run installer silently
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath (Resolve-Path .\Codex-Windows-x64-Setup.exe) -ArgumentList '/S' -Wait -PassThru
+          "Installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "Installer failed with exit code $($p.ExitCode)" }
+
+      - name: Verify installed state
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dst = Join-Path $env:LOCALAPPDATA 'Programs\Codex\codex.exe'
+          if (!(Test-Path $dst)) { throw "Missing installed binary: $dst" }
+          $want = '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403'
+          $got = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($got -ne $want) { throw "Installed binary SHA-256 mismatch: $got" }
+          "Installed binary SHA-256 OK"
+          $userPath = [Environment]::GetEnvironmentVariable('Path','User')
+          if ($userPath -notlike "*$env:LOCALAPPDATA\Programs\Codex*") { throw "User PATH missing install dir. PATH=$userPath" }
+          "User PATH OK"
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Codex App.lnk'
+          if (!(Test-Path $shortcut)) { throw "Desktop shortcut missing: $shortcut" }
+          "Desktop shortcut OK"
+          $version = & $dst --version 2>&1 | Out-String
+          "codex --version: $version"
+          if ($version -notmatch '0\.175\.0') { throw "Unexpected codex version output: $version" }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Codex-Windows-x64-Setup
+          path: |
+            Codex-Windows-x64-Setup.exe
+            SHA256.txt
+          compression-level: 0
+          if-no-files-found: error
