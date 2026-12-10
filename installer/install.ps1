@@ -1,15 +1,23 @@
 ﻿$ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
+function Get-Sha256([string]$path){
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try{
+    $fs=[IO.File]::OpenRead($path)
+    try{ return [BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-','').ToLowerInvariant() }
+    finally{ $fs.Dispose() }
+  } finally{ $sha.Dispose() }
+}
 $src=Join-Path $env:CODEX_BUNDLE_DIR 'codex.exe'
 $want='69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403'
 if(!(Test-Path $src)){throw "找不到安装文件: $src"}
-$got=(Get-FileHash $src -Algorithm SHA256).Hash.ToLowerInvariant()
+$got=(Get-Sha256 $src)
 if($got -ne $want){throw "SHA-256 校验失败`n期望: $want`n实际: $got"}
 $dir=Join-Path $env:LOCALAPPDATA 'Programs\Codex'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $dst=Join-Path $dir 'codex.exe'
 if(Test-Path $dst){
-  if((Get-FileHash $dst -Algorithm SHA256).Hash.ToLowerInvariant() -ne $want){
+  if((Get-Sha256 $dst) -ne $want){
     $bak="$dst.bak.$([DateTime]::Now.ToString('yyyyMMdd-HHmmss'))"
     Move-Item -Force $dst $bak
     Write-Host "已备份旧文件: $bak"
