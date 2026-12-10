@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $src=Join-Path $env:CODEX_BUNDLE_DIR 'codex.exe'
 $want='69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403'
